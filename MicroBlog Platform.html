@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<!-- saved from url=(0060)file:///C:/Users/Admin/OneDrive/Desktop/practice%20html.html -->
+<html lang="en"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+  
+  <title>MicroBlog Platform</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; }
+    .container { max-width:700px; margin:auto; padding:20px; border:1px solid #ccc;border-radius:8px;}
+    h2 { margin-top:0; }
+    .hidden { display: none; }
+    .post, .comment { border:1px solid #ddd; padding:10px; margin:10px 0; border-radius:5px;}
+    .actions button {margin-right:5px;}
+    .filter-container { margin-bottom:10px;}
+    label { display:block; margin-top:8px;}
+    input, select, textarea { width:100%; padding:6px; margin-top:4px;}
+    .navbar button {margin-right:10px;}
+    .tag { display:inline-block; background:#eef; padding:2px 8px; border-radius:6px; margin-right:4px; font-size:95%;}
+  </style>
+</head>
+<body>
+<div class="container" id="container">
+
+  <!-- Navbar -->
+  <div class="navbar">
+    <button onclick="showHome()">Home</button>
+    <button onclick="showPostForm()">Create Post</button>
+    <button onclick="showMyPosts()">My Posts</button>
+    <button onclick="logout()">Log Out</button>
+  </div>
+
+  <!-- Sign In/Up -->
+  <div id="authPage">
+    <h2>Sign In / Sign Up</h2>
+    <label>Username</label>
+    <input type="text" id="authUsername">
+    <label>Password</label>
+    <input type="password" id="authPassword">
+    <button onclick="login()">Sign In / Sign Up</button>
+    <div id="authError" style="color:red;"></div>
+  </div>
+
+  <!-- Home Page: List all posts + Filter -->
+  <div id="homePage" class="hidden">
+    <h2>All Blog Posts</h2>
+    <div class="filter-container">
+      <select id="filterCategory" onchange="renderPosts()">
+        <option value="">All Categories</option>
+      </select>
+      <input id="filterTag" placeholder="Filter by tag..." oninput="renderPosts()">
+    </div>
+    <div id="postsList"></div>
+  </div>
+
+  <!-- Post Creation/Edit -->
+  <div id="postFormPage" class="hidden">
+    <h2 id="formTitle">Create Post</h2>
+    <form id="postForm" onsubmit="savePost(event)">
+      <input type="hidden" id="postId">
+      <label>Title</label>
+      <input type="text" id="postTitle" required="">
+      <label>Category</label>
+      <select id="postCategory"></select>
+      <label>Tags (comma separated)</label>
+      <input type="text" id="postTags">
+      <label>Content</label>
+      <textarea id="postContent" rows="6" required=""></textarea>
+      <br>
+      <button type="submit">Save Post</button>
+      <button type="button" onclick="showHome()">Cancel</button>
+    </form>
+  </div>
+
+  <!-- My Posts (edit/delete list) -->
+  <div id="myPostsPage" class="hidden">
+    <h2>My Posts</h2>
+    <div id="myPostsList"></div>
+  </div>
+
+  <!-- Single Post Display (dynamic) -->
+  <div id="singlePostPage" class="hidden"></div>
+
+</div>
+
+
+<script>
+// ---- Data Store Section ----
+const LS_BLOG_KEY = "blogs";
+const LS_USER_KEY = "blog_user";
+const LS_USERS_KEY = "blog_users";
+const CATEGORIES = ["Tech", "Travel", "Food", "Lifestyle", "Business"];
+
+let currentUser = null;
+let editingPostId = null;
+
+// ---- User Auth Section ---- 
+function saveUserToLocalStorage(username, password) {
+  let users = JSON.parse(localStorage.getItem(LS_USERS_KEY) || "{}");
+  users[username] = password;
+  localStorage.setItem(LS_USERS_KEY, JSON.stringify(users));
+}
+
+function getUserFromLocalStorage(username) {
+  let users = JSON.parse(localStorage.getItem(LS_USERS_KEY) || "{}");
+  return users[username] || null;
+}
+
+function login() {
+  const uname = document.getElementById('authUsername').value.trim();
+  const pwd = document.getElementById('authPassword').value.trim();
+  if (!uname || !pwd) {
+    document.getElementById('authError').innerText = "Fill both fields!";
+    return;
+  }
+  const existing = getUserFromLocalStorage(uname);
+  if (existing && existing !== pwd) {
+    document.getElementById('authError').innerText = "Incorrect password!";
+    return;
+  }
+  // New user OR correct password
+  saveUserToLocalStorage(uname, pwd);
+  localStorage.setItem(LS_USER_KEY, uname);
+  currentUser = uname;
+  initApp();
+}
+
+function logout() {
+  localStorage.removeItem(LS_USER_KEY);
+  location.reload();
+}
+
+// ---- Init & Nav Section ----
+function initApp() {
+  currentUser = localStorage.getItem(LS_USER_KEY) || null;
+  if (!currentUser) {
+    document.getElementById('authPage').classList.remove('hidden');
+    hidePages(['homePage', 'postFormPage', 'singlePostPage', 'myPostsPage']);
+    return;
+  }
+  document.getElementById('authPage').classList.add('hidden');
+  showHome();
+  populateCategories();
+}
+function hidePages(ids) {
+  ids.forEach(id => document.getElementById(id).classList.add('hidden'));
+}
+
+function showHome() {
+  hidePages(['authPage', 'postFormPage', 'singlePostPage', 'myPostsPage']);
+  document.getElementById('homePage').classList.remove('hidden');
+  renderPosts();
+}
+function showPostForm(editId = null) {
+  hidePages(['authPage', 'homePage', 'singlePostPage', 'myPostsPage']);
+  document.getElementById('postFormPage').classList.remove('hidden');
+  populateCategories();
+  document.getElementById('postForm').reset();
+  if (editId) {
+    document.getElementById('formTitle').innerText = "Edit Post";
+    const p = getPosts().find(b => b.id == editId);
+    editingPostId = editId;
+    document.getElementById('postId').value = p.id;
+    document.getElementById('postTitle').value = p.title;
+    document.getElementById('postCategory').value = p.category;
+    document.getElementById('postTags').value = p.tags.join(", ");
+    document.getElementById('postContent').value = p.content;
+  } else {
+    document.getElementById('formTitle').innerText = "Create Post";
+    editingPostId = null;
+    document.getElementById('postId').value = '';
+  }
+}
+
+function showMyPosts() {
+  hidePages(['authPage', 'homePage', 'postFormPage', 'singlePostPage']);
+  document.getElementById('myPostsPage').classList.remove('hidden');
+  renderMyPosts();
+}
+function showSinglePost(postId) {
+  hidePages(['authPage', 'homePage', 'postFormPage', 'myPostsPage']);
+  document.getElementById('singlePostPage').classList.remove('hidden');
+  renderSinglePost(postId);
+}
+
+// ---- Post Render/Manipulation Section ----
+function getPosts() {
+  // Safely parse blogs from localstorage
+  let blogs = [];
+  try { blogs = JSON.parse(localStorage.getItem(LS_BLOG_KEY) || "[]"); } catch {}  
+  return blogs;
+}
+
+function savePosts(posts) {
+  localStorage.setItem(LS_BLOG_KEY, JSON.stringify(posts));
+}
+
+function savePost(e) {
+  e.preventDefault();
+  let posts = getPosts();
+  let id = document.getElementById('postId').value;
+  let title = document.getElementById('postTitle').value.trim();
+  let category = document.getElementById('postCategory').value;
+  let tags = document.getElementById('postTags').value.split(",").map(x=>x.trim()).filter(Boolean);
+  let content = document.getElementById('postContent').value.trim();
+  if (!title || !content || !category) return;
+  if (id) {
+    //Update
+    let idx = posts.findIndex(p => p.id == id);
+    if (~idx) {
+      posts[idx] = { ...posts[idx], title, category, tags, content };
+    }
+  } else {
+    //Create
+    let newId = Date.now()+"_"+Math.random();
+    posts.push({ id: newId, user: currentUser, title, category, tags, content, comments: [] });
+  }
+  savePosts(posts);
+  showHome();
+}
+
+function renderPosts() {
+  let posts = getPosts();
+  // Filter
+  let cat = document.getElementById('filterCategory').value;
+  let tag = document.getElementById('filterTag').value.trim().toLowerCase();
+
+  if (cat) posts = posts.filter(b => b.category == cat);
+  if (tag)
+    posts = posts.filter(b=> b.tags.some(t=>t.toLowerCase().includes(tag)));
+  // Render
+  let listDiv = document.getElementById('postsList');
+  if (posts.length === 0) { listDiv.innerHTML = "<p>No posts found.</p>"; return;}
+  listDiv.innerHTML = posts.map(p=>`
+    <div class="post">
+      <h3 onclick="showSinglePost('${p.id}')" style="cursor:pointer;">${p.title}</h3>
+      <div>By <b>${p.user}</b> | Category: <b>${p.category}</b> | ${p.tags.map(t=>`<span class="tag">${t}</span>`).join("")}</div>
+      <div>${p.content.substring(0,60)}... <a href="#" onclick="showSinglePost('${p.id}')">Read More</a></div>
+    </div>
+  `).join("");
+}
+
+function renderMyPosts() {
+  let posts = getPosts().filter(b=>b.user===currentUser);
+  let listDiv = document.getElementById('myPostsList');
+  if (posts.length === 0) { listDiv.innerHTML = "<p>No posts yet.</p>"; return;}
+  listDiv.innerHTML = posts.map(p=>`
+    <div class="post">
+      <h3>${p.title}</h3>
+      <div>Category: <b>${p.category}</b> | ${p.tags.map(t=>`<span class="tag">${t}</span>`).join("")}</div>
+      <div>${p.content.substring(0,60)}...</div>
+      <div class="actions">
+        <button onclick="showPostForm('${p.id}')">Edit</button>
+        <button onclick="deletePost('${p.id}')">Delete</button>
+        <button onclick="showSinglePost('${p.id}')">View</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+function deletePost(id) {
+  let posts = getPosts();
+  posts = posts.filter(b=>b.id!=id);
+  savePosts(posts);
+  renderMyPosts();
+}
+function populateCategories() {
+  let select = document.getElementById('postCategory');
+  let filter = document.getElementById('filterCategory');
+  select.innerHTML = CATEGORIES.map(c=>`<option value="${c}">${c}</option>`).join("");
+  let filterOptions = ['<option value="">All Categories</option>'].concat(
+    CATEGORIES.map(c=>`<option value="${c}">${c}</option>`)
+  );
+  filter.innerHTML = filterOptions.join("");
+}
+
+function renderSinglePost(postId) {
+  let posts = getPosts();
+  let post = posts.find(b=>b.id==postId);
+  if (!post) { document.getElementById('singlePostPage').innerHTML = "Post not found."; return;}
+  document.getElementById('singlePostPage').innerHTML = `
+    <div>
+      <h2>${post.title}</h2>
+      <div>By <b>${post.user}</b> | Category: <b>${post.category}</b> | ${post.tags.map(t=>`<span class="tag">${t}</span>`).join("")}</div>
+      <div style="margin:14px 0;">${post.content.replace(/\n/g,"<br>")}</div>
+      <h4>Comments:</h4>
+      <div id="commentsList">${(post.comments ||[]).length === 0 ? "<em>No comments.</em>" :
+        post.comments.map(com=>
+        `<div class="comment"><b>${com.by}</b>: ${com.text}</div>`).join("")
+      }</div>
+      <form id="commentForm" onsubmit="addComment(event,'${postId}')">
+        <input type="text" id="commentText" placeholder="Write a comment..." required>
+        <button type="submit">Add Comment</button>
+      </form>
+      <br>
+      <button onclick="showHome()">Back to Home</button>
+    </div>
+  `;
+}
+
+function addComment(e, postId) {
+  e.preventDefault();
+  let text = document.getElementById('commentText').value.trim();
+  if (!text) return;
+  let posts = getPosts();
+  let idx = posts.findIndex(b=>b.id==postId); if (idx==-1) return;
+  posts[idx].comments = posts[idx].comments || [];
+  posts[idx].comments.push({ by: currentUser, text });
+  savePosts(posts);
+  renderSinglePost(postId);
+}
+// --- Initialize on load ---
+initApp();
+</script>
+
+
+
+
+</body></html>
